@@ -1,65 +1,172 @@
-import Image from "next/image";
-
+"use client";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useVirtualizer } from '@tanstack/react-virtual';
 export default function Home() {
+
+  // fn to fetch the data
+  const fetchPokemon = async ({ pageParam = 0 }) => {
+    const response = await fetch(
+      `https://pokeapi.co/api/v2/pokemon?limit=20&offset=${pageParam}`
+    );
+
+    if (!response.ok) throw new Error('Failed to fetch');
+
+    const data = await response.json();
+
+    return {
+      results: data.results,
+      nextOffset: pageParam + 20,
+      hasMore: data.results.length === 20,
+      totalFetched: pageParam + data.results.length
+    };
+  };
+
+
+  // Reference to the scrollable div
+  const scrollRef = useRef(null);
+
+  // Infinite query setup
+  const {
+    data,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+    status,
+    error
+  } = useInfiniteQuery({
+    queryKey: ['pokemon'],
+    queryFn: fetchPokemon,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => {
+      return lastPage.hasMore ? lastPage.nextOffset : undefined;
+    },
+
+  });
+
+  // Flatten all pages into a single array of items
+  const allPokemon = data?.pages.flatMap(page => page.results) ?? [];
+
+  // Calculate total count (approximate - we use what we've loaded)
+  const totalItems = allPokemon.length;
+
+  // Setup virtualizer
+  const virtualizer = useVirtualizer({
+    count: totalItems,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 60, // Each row is approximately 60px tall
+    overscan: 5, // Render 5 extra items above/below viewport for smooth scrolling
+  });
+
+  // Load more when we scroll near the end
+  useEffect(() => {
+    const lastItemIndex = virtualizer.getVirtualItems().at(-1)?.index;
+
+    if (
+      lastItemIndex !== undefined &&
+      lastItemIndex >= totalItems - 3 && // Within 3 items of the end
+      hasNextPage &&
+      !isFetchingNextPage
+    ) {
+      fetchNextPage();
+    }
+  }, [
+    virtualizer.getVirtualItems(),
+    totalItems,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage
+  ]);
+
+  // Handle loading/error states
+  if (status === 'pending') {
+    return <div className="loading">Loading initial pokemon...</div>;
+  }
+
+  if (status === 'error') {
+    return <div className="error">Error: {error.message}</div>;
+  }
+  console.log('all pockemon', allPokemon);
+  console.log('virtualiser', virtualizer.getVirtualItems());
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="app ">
+      <h1>Pokemon List (Virtualized + Infinite Scroll)</h1>
+      <p>Total loaded: {totalItems} pokemon</p>
+
+      {/* Scrollable container */}
+      <div
+        ref={scrollRef}
+        style={{
+          height: '500px',
+          width: '70%',
+          overflowY: 'auto',
+          border: '1px solid #ccc',
+          borderRadius: '8px',
+          position: 'relative'
+        }}
+      >
+        {/* Spacer div that creates the scrollbar size */}
+        <div
+          style={{
+            height: `${virtualizer.getTotalSize()}px`,
+            width: '100%',
+            position: 'relative'
+          }}
+        >
+          {/* Render only visible items */}
+          {virtualizer.getVirtualItems().map((virtualRow) => {
+            const pokemon = allPokemon[virtualRow.index];
+
+            return (
+              <div
+                key={virtualRow.key}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${virtualRow.size}px`,
+                  transform: `translateY(${virtualRow.start}px)`,
+                  padding: '10px',
+                  borderBottom: '1px solid #eee',
+                  backgroundColor: virtualRow.index % 2 === 0 ? '#f9f9f9' : 'white',
+                  display: 'flex',
+                  alignItems: 'center'
+                }}
+              >
+                <span style={{ fontWeight: 'bold', width: '60px' }}>
+                  #{virtualRow.index + 1}
+                </span>
+                <span style={{ textTransform: 'capitalize' }}>
+                  {pokemon.name}
+                </span>
+              </div>
+            );
+          })}
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+
+        {/* Loading indicator at bottom */}
+        {isFetchingNextPage && (
+          <div style={{
+            padding: '20px',
+            textAlign: 'center',
+            color: '#666'
+          }}>
+            Loading more pokemon...
+          </div>
+        )}
+
+        {!hasNextPage && totalItems > 0 && (
+          <div style={{
+            padding: '20px',
+            textAlign: 'center',
+            color: '#999'
+          }}>
+            You have caught them all! (for now)
+          </div>
+        )}
+      </div>
     </div>
   );
 }
+
